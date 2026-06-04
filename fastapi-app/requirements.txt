@@ -1,0 +1,28 @@
+# --- Your Existing Web & Auth Stack ---
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg2-binary
+alembic
+bcrypt
+python-jose[cryptography]
+python-multipart
+psutil
+
+# --- Machine Learning & Data (For Anomaly Detective) ---
+scikit-learn     # Required for IsolationForest
+pandas           # Required for CSV parsing and DataFrames
+numpy            # Required for scikit-learn math operations
+
+# --- Automation & Real-Time (For Chat & Cleanup) ---
+apscheduler      # Required for the BackgroundScheduler
+# websockets is included in uvicorn[standard], but good to have if needed specifically
+pgvector
+langchain
+langchain-text-splitters
+langchain-community
+pypdf
+sentence-transformers
+google-genai
+ollama>=0.4.0
+openai
