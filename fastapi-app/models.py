@@ -105,7 +105,7 @@ class BudgetConfig(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
     
     monthly_income: Mapped[float] = mapped_column(Float, default=139000.0)
-    pay_day_of_month: Mapped[int] = mapped_column(Integer, default=22)
+    pay_day_of_month: Mapped[int] = mapped_column(Integer, default=25)
     sprint_target_payment: Mapped[float] = mapped_column(Float, default=35000.0)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), onupdate=func.now(), default=lambda: datetime.now(timezone.utc)
@@ -120,6 +120,7 @@ class CreditCard(Base):
     name: Mapped[str] = mapped_column(String(50)) 
     total_limit: Mapped[float] = mapped_column(Float)
     current_balance: Mapped[float] = mapped_column(Float)
+    card_type: Mapped[str] = mapped_column(String(20), default="card") # 'card' or 'loan'
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     user: Mapped["User"] = relationship(back_populates="cards")
@@ -174,6 +175,7 @@ class Transaction(Base):
     tx_type: Mapped[str] = mapped_column(String(20)) # 'pocket_spend', 'debt_payment', 'income'
     description: Mapped[str] = mapped_column(String(100))
     amount: Mapped[float] = mapped_column(Float)
+    card_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("credit_cards.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

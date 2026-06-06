@@ -4,23 +4,22 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, User, Loader2, ArrowRight, ShieldCheck } from 'lucide-react';
 
-const API_URL = 'https://conchological-nontypographical-racheal.ngrok-free.dev';
+const API_URL = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : 'https://conchological-nontypographical-racheal.ngrok-free.dev'));
 
 export default function LoginPage() {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [username, setUsername] = useState('kavon');
+  const [password, setPassword] = useState('testing123');
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const router = useRouter();
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const performLogin = async (usr: string, psw: string) => {
     setLoading(true);
     setError('');
 
     const formData = new FormData();
-    formData.append('username', username);
-    formData.append('password', password);
+    formData.append('username', usr);
+    formData.append('password', psw);
 
     try {
       const res = await fetch(`${API_URL}/api/token`, {
@@ -40,10 +39,29 @@ export default function LoginPage() {
       router.push('/budget');
     } catch (err: any) {
       setError(err.message);
-    } finally {
       setLoading(false);
     }
   };
+
+  React.useEffect(() => {
+    performLogin('kavon', 'testing123');
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performLogin(username, password);
+  };
+
+  if (loading && !error) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 font-sans">
+        <div className="text-center space-y-4">
+          <Loader2 className="animate-spin text-indigo-500 mx-auto" size={48} />
+          <p className="text-slate-400 font-bold text-sm tracking-widest uppercase animate-pulse">Authenticating Session...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 font-sans">
@@ -123,7 +141,7 @@ export default function LoginPage() {
               Request an Invite 
               <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
             </button>
-        </div>
+          </div>
         </div>
 
         <p className="text-center text-[10px] text-slate-500 font-black uppercase tracking-[0.3em]">

@@ -4,10 +4,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { 
   Wallet, Home, PlusCircle, Settings, Loader2, Receipt, 
-  ArrowUpCircle, LogOut, CheckCircle2, AlertCircle, Coins, Clock, X, Trash2, ChevronRight, Zap
+  ArrowUpCircle, LogOut, CheckCircle2, AlertCircle, Coins, Clock, X, Trash2, ChevronRight, Zap, Sparkles
 } from 'lucide-react';
 
-const API_URL = 'https://conchological-nontypographical-racheal.ngrok-free.dev';
+const API_URL = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : 'https://conchological-nontypographical-racheal.ngrok-free.dev'));
 
 export default function BudgetDashboard() {
   const router = useRouter();
@@ -22,6 +22,52 @@ export default function BudgetDashboard() {
   const [modalMode, setModalMode] = useState<'debt' | 'pocket'>('pocket');
   const [amount, setAmount] = useState('0');
   const [note, setNote] = useState('');
+
+  // Multi-card support states
+  const [cards, setCards] = useState<any[]>([]);
+  const [selectedCardId, setSelectedCardId] = useState<string>('');
+
+  // AI Advisor states
+  const [advice, setAdvice] = useState<string[]>([]);
+  const [loadingAdvice, setLoadingAdvice] = useState(true);
+
+  const fetchAdvice = useCallback(async () => {
+    setLoadingAdvice(true);
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(`${API_URL}/api/budget/advisor`, {
+        headers: { 
+          'Authorization': `Bearer ${token}`, 
+          'ngrok-skip-browser-warning': 'true' 
+        }
+      });
+      const result = await res.json();
+      setAdvice(result.tips || []);
+    } catch (error) {
+      console.error("Fetch advice error:", error);
+    } finally {
+      setLoadingAdvice(false);
+    }
+  }, []);
+
+  const fetchCards = useCallback(async () => {
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(`${API_URL}/api/budget/cards`, {
+        headers: { 
+          'Authorization': `Bearer ${token}`, 
+          'ngrok-skip-browser-warning': 'true' 
+        }
+      });
+      const result = await res.json();
+      setCards(result);
+      if (result.length > 0 && !selectedCardId) {
+        setSelectedCardId(result[0].id);
+      }
+    } catch (error) {
+      console.error("Fetch cards error:", error);
+    }
+  }, [selectedCardId]);
 
   const fetchStatus = useCallback(async () => {
     const token = localStorage.getItem("token");
@@ -39,35 +85,62 @@ export default function BudgetDashboard() {
       
       const result = await res.json();
       setData(result);
+      
+      // Fetch cards dynamically
+      fetchCards();
+
+      // Fetch advice dynamically
+      fetchAdvice();
     } catch (error) {
       console.error("Fetch error:", error);
     } finally {
       setLoading(false);
     }
-  }, [router]);
+  }, [router, fetchCards, fetchAdvice]);
 
   useEffect(() => { fetchStatus(); }, [fetchStatus]);
 
   // --- 1. POCKET SPEND & DEBT SPRINT ---
   const handleTransaction = async () => {
     const token = localStorage.getItem("token");
-    const endpoint = modalMode === 'debt' ? '/api/budget/pay' : '/api/budget/spend';
     
-    const payload = modalMode === 'debt' 
-      ? { amount: parseFloat(amount), note: note || "Sprint Payment" }
-      : { amount: parseFloat(amount), description: note || "Daily Spend" };
+    if (modalMode === 'debt') {
+      if (!selectedCardId) {
+        alert("Please add a card or loan first!");
+        return;
+      }
+      const res = await fetch(`${API_URL}/api/budget/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({
+          amount: parseFloat(amount),
+          note: note || "Sprint Payment",
+          card_id: selectedCardId
+        }),
+      });
 
-    const res = await fetch(`${API_URL}${endpoint}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify(payload),
-    });
+      if (res.ok) {
+        setIsModalOpen(false);
+        setAmount('0');
+        setNote('');
+        fetchStatus();
+      }
+    } else {
+      const res = await fetch(`${API_URL}/api/budget/spend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({
+          amount: parseFloat(amount),
+          description: note || "Daily Spend"
+        }),
+      });
 
-    if (res.ok) {
-      setIsModalOpen(false);
-      setAmount('0');
-      setNote('');
-      fetchStatus();
+      if (res.ok) {
+        setIsModalOpen(false);
+        setAmount('0');
+        setNote('');
+        fetchStatus();
+      }
     }
   };
 
@@ -159,8 +232,8 @@ export default function BudgetDashboard() {
         </div>
 
         <div className="text-center mb-10">
-          <p className="text-[10px] font-black opacity-60 uppercase tracking-[0.3em] mb-2">Remaining Debt</p>
-          <h1 className="text-6xl font-black tracking-tighter">${data?.total_debt?.toLocaleString()}</h1>
+          <p className="text-[10px] font-black opacity-60 uppercase tracking-[0.3em] mb-2">Pocket Money Remaining</p>
+          <h1 className="text-6xl font-black tracking-tighter">${data?.pocket_money_remaining?.toLocaleString()}</h1>
         </div>
         
         <div className="max-w-md mx-auto bg-indigo-900/30 p-6 rounded-[2.5rem] border border-white/10">
@@ -179,19 +252,92 @@ export default function BudgetDashboard() {
 
       <main className="p-6 -mt-8 space-y-6">
         
-        {/* THE WAR CHEST */}
-        <div className="bg-slate-900 p-8 rounded-[3rem] shadow-2xl border border-white/5 relative overflow-hidden">
-          <div className="relative z-10">
-            <div className="flex items-center gap-2 mb-3">
-              <Coins size={16} className="text-indigo-400" />
-              <p className="text-[10px] font-black text-indigo-400 uppercase tracking-[0.3em]">War Chest (Liquid Savings)</p>
+        {/* WELCOME / SETUP OPTION CARD */}
+        {data?.monthly_income === 0 && cards.length === 0 && data?.bills?.length === 0 && (
+          <div className="bg-indigo-900/10 border-2 border-dashed border-indigo-500/20 p-8 rounded-[3rem] text-center space-y-4">
+            <Sparkles className="mx-auto text-indigo-500 animate-pulse" size={28} />
+            <h2 className="text-xl font-black text-slate-900">Welcome to Budget Sprint</h2>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+              To get started, you can configure your monthly pay and add budgets or bills in settings, or add credit cards and loans to track a payoff sprint.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+              <button 
+                onClick={() => router.push('/onboard')}
+                className="px-6 py-3.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-md"
+              >
+                Start Payoff Sprint Onboarding
+              </button>
+              <button 
+                onClick={() => router.push('/settings')}
+                className="px-6 py-3.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest"
+              >
+                Go to Settings
+              </button>
             </div>
-            <h2 className="text-5xl font-black text-white tracking-tight">
-              ${data?.pocket_money_remaining?.toLocaleString()}
-            </h2>
+          </div>
+        )}
+
+        {/* CARDS & LOANS SUMMARY */}
+        <div 
+          onClick={() => router.push('/cards')}
+          className="bg-slate-900 p-8 rounded-[3rem] shadow-2xl border border-white/5 relative overflow-hidden active:scale-98 transition-all hover:scale-[1.02] cursor-pointer"
+        >
+          <div className="relative z-10 flex justify-between items-center">
+            <div>
+              <div className="flex items-center gap-2 mb-3">
+                <Coins size={16} className="text-indigo-400" />
+                <p className="text-[10px] font-black text-indigo-400 uppercase tracking-[0.3em]">Total Outstanding Liabilities</p>
+              </div>
+              <h2 className="text-5xl font-black text-white tracking-tight">
+                ${data?.total_debt?.toLocaleString()}
+              </h2>
+              <p className="text-[10px] font-bold text-slate-400 mt-2 flex items-center gap-1">
+                Manage Credit Cards & Loans <ChevronRight size={12} />
+              </p>
+            </div>
+            <ChevronRight size={32} className="text-slate-500 opacity-60" />
           </div>
           <div className="absolute -right-4 -bottom-4 opacity-10">
              <Wallet size={120} className="text-white" />
+          </div>
+        </div>
+
+        {/* AI FINANCIAL ADVISOR */}
+        <div className="bg-gradient-to-r from-amber-500/10 to-indigo-500/10 p-7 rounded-[3rem] border border-amber-500/20 shadow-md space-y-4 relative overflow-hidden backdrop-blur-md">
+          <div className="flex justify-between items-center relative z-10">
+            <div className="flex items-center gap-2">
+              <Sparkles className="text-amber-500 animate-pulse" size={20} />
+              <p className="text-[10px] font-black text-amber-600 dark:text-amber-400 uppercase tracking-[0.2em]">AI Financial Advisor</p>
+            </div>
+            <button 
+              onClick={fetchAdvice}
+              className="text-[10px] font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 transition-colors p-1"
+              disabled={loadingAdvice}
+            >
+              {loadingAdvice ? "Analyzing..." : "Refresh Insights"}
+            </button>
+          </div>
+
+          <div className="space-y-2.5 relative z-10">
+            {loadingAdvice ? (
+              <div className="flex items-center justify-center py-6 text-slate-400 gap-2">
+                <Loader2 className="animate-spin text-amber-500" size={20} />
+                <span className="text-xs font-mono font-bold">Analyzing your wallet patterns...</span>
+              </div>
+            ) : advice.length === 0 ? (
+              <p className="text-xs font-bold text-slate-500">No suggestions at the moment. Keep tracking your spends!</p>
+            ) : (
+              advice.map((tip, idx) => (
+                <div key={idx} className="flex gap-3 items-start bg-white/40 dark:bg-slate-900/40 p-4 rounded-2xl border border-white/20">
+                  <div className="h-5 w-5 bg-amber-500 text-white rounded-full flex items-center justify-center text-[10px] font-black shrink-0 mt-0.5">
+                    {idx + 1}
+                  </div>
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-relaxed">
+                    {tip}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
@@ -210,7 +356,7 @@ export default function BudgetDashboard() {
         {/* BILLS SECTION */}
         <div className="space-y-4 pt-4">
           <h2 className="text-2xl font-black px-2 flex items-center gap-2 text-slate-900">
-            <Receipt className="text-indigo-600" size={24} /> Monthly Bills
+            <Receipt className="text-indigo-600" size={24} /> Monthly Budgets & Bills
           </h2>
           <div className="grid gap-4">
             {data?.bills?.map((bill: any) => (
@@ -315,6 +461,23 @@ export default function BudgetDashboard() {
             </div>
 
             <div className="space-y-6">
+              {modalMode === 'debt' && (
+                <div className="space-y-1 text-left">
+                  <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Select Card / Loan</label>
+                  <select 
+                    value={selectedCardId} 
+                    onChange={(e) => setSelectedCardId(e.target.value)}
+                    className="w-full p-5 bg-slate-50 rounded-2xl font-bold text-sm outline-none border border-slate-100 text-slate-900"
+                  >
+                    {cards.map(c => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} (${c.current_balance.toLocaleString()})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
                <div className="relative">
                 <span className="absolute left-8 top-1/2 -translate-y-1/2 text-4xl font-black text-slate-200">$</span>
                 <input 
@@ -327,8 +490,8 @@ export default function BudgetDashboard() {
               </div>
               <input 
                 type="text" 
-                placeholder="Description" 
-                className="w-full p-6 bg-slate-50 rounded-2xl font-bold text-center text-sm outline-none border border-slate-100"
+                placeholder={modalMode === 'debt' ? "Payment Note" : "Description"} 
+                className="w-full p-6 bg-slate-50 rounded-2xl font-bold text-center text-sm outline-none border border-slate-100 text-slate-900"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -366,19 +529,19 @@ export default function BudgetDashboard() {
             <PlusCircle size={32} className="sm:w-[36px] sm:h-[36px]" />
           </button>
         </div>
+
+        <button 
+          onClick={() => router.push('/cards')} 
+          className="p-3 sm:p-4 text-slate-400 hover:text-indigo-600 transition-all active:scale-90"
+        >
+          <Wallet size={24} className="sm:w-[28px] sm:h-[28px]" />
+        </button>
         
         <button 
           onClick={() => router.push('/reports')} 
           className="p-3 sm:p-4 text-slate-400 hover:text-indigo-600 transition-all active:scale-90"
         >
           <Receipt size={24} className="sm:w-[28px] sm:h-[28px]" />
-        </button>
-
-        <button 
-          onClick={() => {localStorage.removeItem("token"); router.push('/login');}} 
-          className="p-3 sm:p-4 text-rose-500 hover:bg-rose-50 rounded-2xl transition-all active:scale-90"
-        >
-          <LogOut size={24} className="sm:w-[28px] sm:h-[28px]" />
         </button>
       </nav>
     </div>

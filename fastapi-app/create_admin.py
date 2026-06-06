@@ -11,8 +11,9 @@ db.query(User).delete()
 admin = User(
     username="kavon",
     email="kavonxcampbell@gmail.com",
-    # Using the new function name
-    hashed_password=get_password_hash("testing123") 
+    hashed_password=get_password_hash("testing123"),
+    is_approved=True,
+    role="admin"
 )
 
 db.add(admin)

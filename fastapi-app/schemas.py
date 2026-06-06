@@ -73,6 +73,7 @@ class TransactionCreate(BaseModel):
 class PaymentCreate(BaseModel):
     amount: float
     note: str | None = "Sprint Payment"
+    card_id: UUID
 
 class PaymentResponse(BaseModel):
     id: int
@@ -139,9 +140,21 @@ class CreditCardCreate(BaseModel):
     name: str
     total_limit: float
     current_balance: float
+    card_type: str = "card" # 'card' or 'loan'
 
-class CreditCardResponse(CreditCardCreate):
-    id: str # UUIDs come back as strings in JSON
+class CreditCardUpdate(BaseModel):
+    name: Optional[str] = None
+    total_limit: Optional[float] = None
+    current_balance: Optional[float] = None
+    card_type: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class CreditCardResponse(BaseModel):
+    id: UUID # Use UUID type or string
+    name: str
+    total_limit: float
+    current_balance: float
+    card_type: str
     is_active: bool
 
     model_config = ConfigDict(from_attributes=True)
@@ -150,10 +163,18 @@ class BillSeed(BaseModel):
     name: str
     amount: float
 
+class CardSeed(BaseModel):
+    name: str
+    total_limit: float
+    current_balance: float
+    card_type: str = "card"
+
 class BudgetOnboard(BaseModel):
     monthly_income: float
-    card_name: str
-    card_balance: float
-    card_limit: float
     sprint_target_payment: float
     initial_bills: list[BillSeed]
+    initial_cards: list[CardSeed] = []
+    # Optional old fields for backward compatibility
+    card_name: Optional[str] = None
+    card_balance: Optional[float] = None
+    card_limit: Optional[float] = None

@@ -1,32 +1,4 @@
 services:
-  # --- TUNNEL (The Front Door) ---
-  ngrok:
-    image: ngrok/ngrok:latest
-    container_name: ngrok
-    restart: always
-    environment:
-      - NGROK_AUTHTOKEN=36uVZJ4nJ8I90UqFtfXiHRnDMmv_eEo2gaShjWxq5XH9YMeo
-    command: ["http", "nginx-proxy:80"] 
-    networks:
-      - budget-network
-    depends_on:
-      - nginx-proxy
-
-  # --- PROXY MANAGER (The Receptionist) ---
-  nginx-proxy:
-    image: 'jc21/nginx-proxy-manager:latest'
-    container_name: nginx-proxy
-    restart: unless-stopped
-    ports:
-      - '80:80'
-      - '81:81'
-      - '443:443'
-    volumes:
-      - ./nginx/data:/data
-      - ./nginx/letsencrypt:/etc/letsencrypt
-    networks:
-      - budget-network
-
   # --- BACKEND (The Logic) ---
   fastapi-app:
     build: ./fastapi-app
@@ -35,6 +7,8 @@ services:
     volumes:
       - ./fastapi-app:/app
       - ./fastapi-app/uploads:/app/uploads
+    ports:
+      - "8100:8100"
     command: uvicorn main:app --host 0.0.0.0 --port 8100 --timeout-keep-alive 300
     depends_on:
       - db
@@ -74,6 +48,8 @@ services:
       dockerfile: Dockerfile.dev
     container_name: kavon-web
     restart: always
+    ports:
+      - "3000:3000"
     volumes:
       - ./kavon-frontend:/app
       - /app/node_modules

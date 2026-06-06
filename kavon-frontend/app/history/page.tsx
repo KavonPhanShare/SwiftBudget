@@ -7,7 +7,7 @@ import {
   Clock, CreditCard, ShoppingBag, RefreshCcw 
 } from 'lucide-react';
 
-const API_URL = 'https://conchological-nontypographical-racheal.ngrok-free.dev';
+const API_URL = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : 'https://conchological-nontypographical-racheal.ngrok-free.dev'));
 
 export default function HistoryPage() {
   const [history, setHistory] = useState<any[]>([]);

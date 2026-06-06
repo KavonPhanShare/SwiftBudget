@@ -6,7 +6,7 @@ import {
   CheckCircle2, AlertCircle, Moon, Sun 
 } from 'lucide-react';
 
-const API_URL = 'https://conchological-nontypographical-racheal.ngrok-free.dev';
+const API_URL = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : 'https://conchological-nontypographical-racheal.ngrok-free.dev'));
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -177,7 +177,7 @@ export default function SettingsPage() {
 
         <section className="space-y-4">
           <h2 className="text-xs font-black text-indigo-600 uppercase tracking-widest flex items-center gap-2 px-1">
-            <Receipt size={14} /> Recurring Bills
+            <Receipt size={14} /> Monthly Budgets & Bills
           </h2>
           
           <div className="space-y-3">
@@ -198,7 +198,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="bg-[var(--budget-card)] p-4 rounded-[2.5rem] border border-[var(--budget-border)] mt-6 space-y-3">
-            <p className="text-[10px] font-black opacity-50 uppercase tracking-widest text-center">Add New Recurring Bill</p>
+            <p className="text-[10px] font-black opacity-50 uppercase tracking-widest text-center">Add New Budget or Bill</p>
             <div className="flex flex-col sm:flex-row gap-3">
               <input 
                 placeholder="Bill Name" 

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, TrendingUp, ShieldCheck, Zap } from 'lucide-react';
 
-const API_URL = 'https://conchological-nontypographical-racheal.ngrok-free.dev';
+const API_URL = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : 'https://conchological-nontypographical-racheal.ngrok-free.dev'));
 
 export default function ReportsPage() {
   const [reports, setReports] = useState<any[]>([]);

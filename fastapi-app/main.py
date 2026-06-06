@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 import models, schemas, auth
 from database import SessionLocal, engine
-import os, json, platform, psutil, shutil, asyncio, random
+import os, json, platform, psutil, shutil, asyncio, random, uuid
 from typing import List
 from fastapi.staticfiles import StaticFiles
 from database import get_db
@@ -18,7 +18,7 @@ from openai import OpenAI
 
 
 client = OpenAI(
-    api_key=os.getenv("SAMBANOVA_API_KEY"),
+    api_key=os.getenv("SAMBANOVA_API_KEY") or "placeholder",
     base_url="https://api.sambanova.ai/v1"
 )
 
@@ -393,6 +393,20 @@ def get_system_history(db: Session = Depends(get_db), limit: int = 60):
     
 @app.on_event("startup")
 async def startup_event():
+    # Run dynamic column migration
+    from sqlalchemy import text
+    db = SessionLocal()
+    try:
+        db.execute(text("ALTER TABLE credit_cards ADD COLUMN IF NOT EXISTS card_type VARCHAR(20) DEFAULT 'card'"))
+        db.execute(text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS card_id UUID REFERENCES credit_cards(id)"))
+        db.commit()
+        print("✅ Database columns migrated successfully.")
+    except Exception as e:
+        print(f"❌ Database migration error: {e}")
+        db.rollback()
+    finally:
+        db.close()
+
     # 1. Start the System Stats broadcast (WebSockets)
     asyncio.create_task(broadcast_system_stats())
     
@@ -686,7 +700,7 @@ def register_user(user_in: schemas.UserCreate, db: Session = Depends(get_db)):
     
 def get_current_cycle_info():
     now = datetime.now(timezone.utc)
-    if now.day < 22:
+    if now.day < 25:
         start_month = now.month - 1 if now.month > 1 else 12
         year = now.year if now.month > 1 else now.year - 1
     else:
@@ -695,14 +709,14 @@ def get_current_cycle_info():
     
     cycle_str = f"{year}-{start_month:02d}"
     
-    # Calculate days until next 22nd
-    if now.day >= 22:
-        # Next payday is 22nd of next month
+    # Calculate days until next 25th
+    if now.day >= 25:
+        # Next payday is 25th of next month
         next_month = now.month + 1 if now.month < 12 else 1
         next_year = now.year if now.month < 12 else now.year + 1
-        next_payday = datetime(next_year, next_month, 22, tzinfo=timezone.utc)
+        next_payday = datetime(next_year, next_month, 25, tzinfo=timezone.utc)
     else:
-        next_payday = datetime(now.year, now.month, 22, tzinfo=timezone.utc)
+        next_payday = datetime(now.year, now.month, 25, tzinfo=timezone.utc)
         
     days_left = (next_payday - now).days
     return cycle_str, days_left
@@ -722,14 +736,26 @@ def onboard_user(
     )
     db.add(config)
     
-    # 2. Add Credit Card
-    new_card = models.CreditCard(
-        user_id=current_user.id,
-        name=config_in.card_name,
-        total_limit=config_in.card_limit,
-        current_balance=config_in.card_balance
-    )
-    db.add(new_card)
+    # 2. Add Credit Cards / Loans
+    if config_in.initial_cards:
+        for card in config_in.initial_cards:
+            new_card = models.CreditCard(
+                user_id=current_user.id,
+                name=card.name,
+                total_limit=card.total_limit,
+                current_balance=card.current_balance,
+                card_type=card.card_type
+            )
+            db.add(new_card)
+    elif config_in.card_name:
+        new_card = models.CreditCard(
+            user_id=current_user.id,
+            name=config_in.card_name,
+            total_limit=config_in.card_limit or 0.0,
+            current_balance=config_in.card_balance or 0.0,
+            card_type="card"
+        )
+        db.add(new_card)
 
     # 3. Initialize the first Cycle
     cycle_str, _ = get_current_cycle_info()
@@ -759,7 +785,15 @@ def get_budget_status(
     
     config = db.query(models.BudgetConfig).filter(models.BudgetConfig.user_id == current_user.id).first()
     if not config:
-        raise HTTPException(status_code=400, detail="Profile not configured.")
+        config = models.BudgetConfig(
+            user_id=current_user.id,
+            monthly_income=0.0,
+            sprint_target_payment=0.0,
+            pay_day_of_month=25
+        )
+        db.add(config)
+        db.commit()
+        db.refresh(config)
 
     # 1. Handle Cycle Auto-Init
     cycle = db.query(models.BudgetCycle).filter(
@@ -768,8 +802,27 @@ def get_budget_status(
     ).first()
     
     if not cycle:
-        # Create new cycle
-        cycle = models.BudgetCycle(user_id=current_user.id, cycle_period=cycle_str)
+        # Calculate rollover from the previous cycle
+        previous_cycle = db.query(models.BudgetCycle).filter(
+            models.BudgetCycle.user_id == current_user.id
+        ).order_by(models.BudgetCycle.created_at.desc()).first()
+        
+        rollover = 0.0
+        if previous_cycle:
+            prev_bills = db.query(models.MonthlyBill).filter(models.MonthlyBill.cycle_id == previous_cycle.id).all()
+            prev_bill_impact = sum((b.actual_amount if b.is_paid else b.estimated_amount) for b in prev_bills)
+            
+            prev_pocket_spent = db.query(func.sum(models.Transaction.amount)).filter(
+                models.Transaction.cycle_id == previous_cycle.id,
+                models.Transaction.tx_type == 'pocket_spend'
+            ).scalar() or 0.0
+            
+            if config:
+                prev_pocket_money_pool = (config.monthly_income + previous_cycle.rollover_amount) - prev_bill_impact - config.sprint_target_payment
+                rollover = max(prev_pocket_money_pool - prev_pocket_spent, 0.0)
+
+        # Create new cycle with rollover
+        cycle = models.BudgetCycle(user_id=current_user.id, cycle_period=cycle_str, rollover_amount=rollover)
         db.add(cycle)
         db.commit()
         db.refresh(cycle)
@@ -873,35 +926,6 @@ def log_payment(
     db: Session = Depends(get_db), 
     current_user: models.User = Depends(auth.get_current_user)
 ):
-    cycle_str, _ = get_current_cycle_info()
-    cycle = db.query(models.BudgetCycle).filter(
-        models.BudgetCycle.user_id == current_user.id,
-        models.BudgetCycle.cycle_period == cycle_str
-    ).first()
-
-    # 1. Update the Actual Credit Card Balance
-    card = db.query(models.CreditCard).filter(models.CreditCard.user_id == current_user.id).first()
-    if card:
-        card.current_balance -= tx_in.amount # THIS makes the $500,000 go down
-
-    # 2. Record the payment transaction
-    new_tx = models.Transaction(
-        user_id=current_user.id,
-        cycle_id=cycle.id,
-        amount=tx_in.amount,
-        description=tx_in.note,
-        tx_type="debt_payment" # This maps to your 'total_paid_debt' aggregation
-    )
-    db.add(new_tx)
-    db.commit()
-    return {"status": "success"}
-
-@app.post("/api/budget/pay")
-def log_payment(
-    tx_in: schemas.PaymentCreate, 
-    db: Session = Depends(get_db), 
-    current_user: models.User = Depends(auth.get_current_user)
-):
     # 1. Get the current cycle
     cycle_str, _ = get_current_cycle_info()
     cycle = db.query(models.BudgetCycle).filter(
@@ -909,23 +933,26 @@ def log_payment(
         models.BudgetCycle.cycle_period == cycle_str
     ).first()
 
-    # 2. Get the User's Credit Card
-    card = db.query(models.CreditCard).filter(models.CreditCard.user_id == current_user.id).first()
+    # 2. Get the User's Credit Card / Loan specifically
+    card = db.query(models.CreditCard).filter(
+        models.CreditCard.id == tx_in.card_id, 
+        models.CreditCard.user_id == current_user.id
+    ).first()
     if not card:
-        raise HTTPException(status_code=404, detail="Credit card not found")
+        raise HTTPException(status_code=404, detail="Credit card or loan not found")
 
     # 3. RECORD THE TRANSACTION
     new_tx = models.Transaction(
         user_id=current_user.id,
         cycle_id=cycle.id,
         amount=tx_in.amount,
-        description=tx_in.note,
-        tx_type="debt_payment" # Keeps it separate from pocket spending
+        description=tx_in.note or f"Paid toward {card.name}",
+        tx_type="debt_payment",
+        card_id=card.id
     )
     db.add(new_tx)
 
-    # 4. REDUCE THE DEBT (The Missing Step)
-    # Subtract the payment from the card's current balance
+    # 4. REDUCE THE DEBT
     card.current_balance -= tx_in.amount
 
     db.commit()
@@ -1095,9 +1122,15 @@ def rollback_transaction(
 
     # If it was a debt payment, we have to REVERSE the balance change
     if tx.tx_type == "debt_payment":
-        card = db.query(models.CreditCard).filter(models.CreditCard.user_id == current_user.id).first()
-        if card:
-            card.current_balance += tx.amount # Add the debt back
+        if tx.card_id:
+            card = db.query(models.CreditCard).filter(models.CreditCard.id == tx.card_id).first()
+            if card:
+                card.current_balance += tx.amount # Add the debt back
+        else:
+            # Fallback to first card if card_id is null
+            card = db.query(models.CreditCard).filter(models.CreditCard.user_id == current_user.id).first()
+            if card:
+                card.current_balance += tx.amount
 
     db.delete(tx)
     db.commit()
@@ -1193,3 +1226,160 @@ def skip_and_save_bill(
     
     db.commit()
     return {"status": "savings_unlocked", "saved_amount": bill.estimated_amount - bill.actual_amount}
+
+
+# --- CARDS & LOANS CRUD ENDPOINTS ---
+
+@app.get("/api/budget/cards", response_model=List[schemas.CreditCardResponse])
+def get_user_cards(
+    db: Session = Depends(get_db), 
+    current_user: models.User = Depends(auth.get_current_user)
+):
+    return db.query(models.CreditCard).filter(
+        models.CreditCard.user_id == current_user.id,
+        models.CreditCard.is_active == True
+    ).all()
+
+@app.post("/api/budget/cards", response_model=schemas.CreditCardResponse)
+def add_user_card(
+    card_in: schemas.CreditCardCreate, 
+    db: Session = Depends(get_db), 
+    current_user: models.User = Depends(auth.get_current_user)
+):
+    new_card = models.CreditCard(
+        user_id=current_user.id,
+        name=card_in.name,
+        total_limit=card_in.total_limit,
+        current_balance=card_in.current_balance,
+        card_type=card_in.card_type
+    )
+    db.add(new_card)
+    db.commit()
+    db.refresh(new_card)
+    return new_card
+
+@app.patch("/api/budget/cards/{card_id}", response_model=schemas.CreditCardResponse)
+def update_user_card(
+    card_id: uuid.UUID,
+    card_update: schemas.CreditCardUpdate, 
+    db: Session = Depends(get_db), 
+    current_user: models.User = Depends(auth.get_current_user)
+):
+    card = db.query(models.CreditCard).filter(
+        models.CreditCard.id == card_id, 
+        models.CreditCard.user_id == current_user.id
+    ).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Card or Loan not found")
+        
+    update_data = card_update.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
+        setattr(card, key, value)
+        
+    db.commit()
+    db.refresh(card)
+    return card
+
+@app.delete("/api/budget/cards/{card_id}")
+def delete_user_card(
+    card_id: uuid.UUID, 
+    db: Session = Depends(get_db), 
+    current_user: models.User = Depends(auth.get_current_user)
+):
+    card = db.query(models.CreditCard).filter(
+        models.CreditCard.id == card_id, 
+        models.CreditCard.user_id == current_user.id
+    ).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Card or Loan not found")
+        
+    db.delete(card)
+    db.commit()
+    return {"status": "success"}
+
+# --- DELETE INCREMENTAL BILL PAYMENT ---
+@app.delete("/api/budget/bills/payments/{payment_id}")
+def delete_bill_payment(
+    payment_id: int, 
+    db: Session = Depends(get_db), 
+    current_user: models.User = Depends(auth.get_current_user)
+):
+    payment = db.query(models.BillPayment).join(models.MonthlyBill).filter(
+        models.BillPayment.id == payment_id, 
+        models.MonthlyBill.user_id == current_user.id
+    ).first()
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    
+    # Subtract from bill's actual_amount
+    bill = payment.bill
+    bill.actual_amount -= payment.amount
+    if bill.actual_amount < 0:
+        bill.actual_amount = 0.0
+    bill.is_paid = False
+    
+    db.delete(payment)
+    db.commit()
+    return {"status": "success"}
+
+
+# --- AI FINANCIAL ADVISOR ENDPOINT ---
+
+@app.get("/api/budget/advisor")
+def get_budget_advice(
+    db: Session = Depends(get_db), 
+    current_user: models.User = Depends(auth.get_current_user)
+):
+    # 1. Fetch current status
+    status_data = get_budget_status(db, current_user)
+    
+    # 2. Construct the prompt
+    bills_est = sum(b.estimated_amount for b in status_data['bills'])
+    bills_act = sum(b.actual_amount for b in status_data['bills'])
+    
+    prompt = f"""
+    Analyze the following user's monthly budget status and provide 3 short, actionable, and encouraging financial tips or savings recommendations in standard dollar representation. 
+    Keep each tip under 12 words, and do not include markdown styling like asterisks or numbers in the tip text. Return exactly 3 tips.
+
+    User Status:
+    - Monthly Income: ${status_data['monthly_income']:,.2f}
+    - Remaining Pocket Money (War Chest): ${status_data['pocket_money_remaining']:,.2f}
+    - Weekly Allowance (remaining): ${status_data['weekly_allowance']:,.2f}
+    - Days until payday (25th): {status_data['days_until_payday']} days
+    - Monthly Bills / Budgets Target: ${bills_est:,.2f}
+    - Monthly Bills / Budgets Spent: ${bills_act:,.2f}
+    - Outstanding Liabilities: ${status_data['total_debt']:,.2f}
+    - Sprint Payoff Target: ${status_data['sprint_target_payment']:,.2f} (Progress: {status_data['progress_percent']:.1f}%)
+    """
+    
+    try:
+        response = client.chat.completions.create(
+            model='Meta-Llama-3.3-70B-Instruct',
+            messages=[
+                {"role": "system", "content": "You are a friendly, expert personal financial advisor and savings coach. Provide exactly 3 short bullet points, each starting with a dash (-), with no intro or outro text. Do not use asterisks, numbers, or bullet headers."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.7,
+            max_tokens=300
+        )
+        text_content = response.choices[0].message.content
+        
+        # Parse bullets
+        tips = [line.strip("- ").strip() for line in text_content.strip().split("\n") if line.strip().startswith("-")]
+        
+        # Fallback if parsing failed
+        if len(tips) < 3:
+            tips = [line.strip().strip("-").strip() for line in text_content.strip().split("\n") if line.strip()][:3]
+            
+        # Final fallback check
+        while len(tips) < 3:
+            tips.append("Create a savings buffer by transferring unspent pocket money to savings.")
+            
+        return {"tips": tips[:3]}
+    except Exception as e:
+        print(f"Advisor error: {e}")
+        return {"tips": [
+            "Limit non-essential spending to keep your pocket money pool healthy.",
+            "Pay off higher-interest cards first to optimize your debt sprint.",
+            "Review recurring bills to find additional cash to roll over next month."
+        ]}

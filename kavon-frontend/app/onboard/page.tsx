@@ -6,7 +6,7 @@ import {
   Coffee, ArrowLeft, Receipt, Plus, Trash2, CheckCircle2, X 
 } from 'lucide-react';
 
-const API_URL = 'https://conchological-nontypographical-racheal.ngrok-free.dev';
+const API_URL = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:8100' : 'https://conchological-nontypographical-racheal.ngrok-free.dev'));
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -21,12 +21,32 @@ export default function OnboardingPage() {
     min_payment: 0,
   });
 
-  const [bills, setBills] = useState([
-    { id: 1, name: "Internet", amount: 9000 },
-    { id: 2, name: "JPS (Light)", amount: 15000 },
-    { id: 3, name: "Water", amount: 4000 },
-    { id: 4, name: "Groceries", amount: 30000 },
-  ]);
+  const [cards, setCards] = useState<any[]>([]);
+  const [newCard, setNewCard] = useState({ name: '', balance: '', limit: '', type: 'card' });
+  const [editingCardId, setEditingCardId] = useState<number | null>(null);
+
+  const saveCard = () => {
+    if (!newCard.name || !newCard.balance || !newCard.limit) return;
+    if (editingCardId) {
+      setCards(cards.map(c => c.id === editingCardId ? { ...c, name: newCard.name, current_balance: parseFloat(newCard.balance), total_limit: parseFloat(newCard.limit), card_type: newCard.type } : c));
+      setEditingCardId(null);
+    } else {
+      setCards([...cards, { id: Date.now(), name: newCard.name, current_balance: parseFloat(newCard.balance), total_limit: parseFloat(newCard.limit), card_type: newCard.type }]);
+    }
+    setNewCard({ name: '', balance: '', limit: '', type: 'card' });
+  };
+
+  const removeCard = (id: number) => {
+    setCards(cards.filter(c => c.id !== id));
+    if (editingCardId === id) {
+      setEditingCardId(null);
+      setNewCard({ name: '', balance: '', limit: '', type: 'card' });
+    }
+  };
+
+  const totalCardBalance = cards.reduce((sum, c) => sum + c.current_balance, 0);
+
+  const [bills, setBills] = useState<any[]>([]);
 
   const [newBill, setNewBill] = useState({ name: '', amount: '' });
 
@@ -52,7 +72,7 @@ export default function OnboardingPage() {
   const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
 
   const stats = useMemo(() => {
-    const bal = formData.current_balance;
+    const bal = totalCardBalance;
     const surplus = formData.monthly_income - totalBills;
     const APR = 0.485;
     const monthlyInterest = (bal * APR) / 12;
@@ -76,7 +96,7 @@ export default function OnboardingPage() {
         months: calcMonths(casual) 
       }
     };
-  }, [formData, totalBills]);
+  }, [formData.monthly_income, totalBills, totalCardBalance]);
 
   const handleComplete = async () => {
     const token = localStorage.getItem("token");
@@ -87,16 +107,21 @@ export default function OnboardingPage() {
       amount: bill.amount
     }));
 
+    const cleanedCards = cards.map(c => ({
+      name: c.name,
+      total_limit: c.total_limit,
+      current_balance: c.current_balance,
+      card_type: c.card_type
+    }));
+
     const res = await fetch(`${API_URL}/api/budget/onboard`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
       body: JSON.stringify({
         monthly_income: formData.monthly_income,
-        card_name: formData.card_name || 'Scotia Gold',
-        card_balance: formData.current_balance,
-        card_limit: 130000, // Explicitly send the limit
         sprint_target_payment: selectedGoal,
-        initial_bills: cleanedBills 
+        initial_bills: cleanedBills,
+        initial_cards: cleanedCards
       }),
     });
     
@@ -133,13 +158,132 @@ export default function OnboardingPage() {
         )}
 
         {step === 2 && (
-          <div className="space-y-6 animate-in fade-in slide-in-from-right text-center">
-            <div className="inline-block p-5 bg-rose-100 text-rose-700 rounded-[2rem] mb-2"><CardIcon size={36}/></div>
-            <h2 className="text-3xl font-black text-slate-900">Card Details</h2>
-            <div className="space-y-4">
-              <input placeholder="Card Name" className="w-full p-5 bg-white border-2 border-slate-200 rounded-3xl outline-none font-black text-slate-900" value={formData.card_name} onChange={e => setFormData({...formData, card_name: e.target.value})}/>
-              <input type="number" placeholder="Current Balance" className="w-full p-5 bg-white border-2 border-slate-200 rounded-3xl outline-none font-black text-slate-900" onChange={e => setFormData({...formData, current_balance: parseFloat(e.target.value) || 0})}/>
-              <input type="number" placeholder="Min. Payment Due" className="w-full p-5 bg-rose-50 border-2 border-rose-100 rounded-3xl outline-none font-black text-rose-700" onChange={e => setFormData({...formData, min_payment: parseFloat(e.target.value) || 0})}/>
+          <div className="space-y-6 animate-in fade-in slide-in-from-right max-h-[60vh] flex flex-col">
+            <div className="text-center shrink-0">
+              <div className="inline-block p-4 bg-rose-100 text-rose-700 rounded-3xl mb-2">
+                <CardIcon size={32}/>
+              </div>
+              <h2 className="text-2xl font-black text-slate-900">Cards & Loans</h2>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mt-1">
+                Total Debt: ${totalCardBalance.toLocaleString()}
+              </p>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1 py-4 scrollbar-hide">
+              {cards.map(c => (
+                <div 
+                  key={c.id} 
+                  onClick={() => {
+                    setEditingCardId(c.id);
+                    setNewCard({ 
+                      name: c.name, 
+                      balance: c.current_balance.toString(), 
+                      limit: c.total_limit.toString(), 
+                      type: c.card_type 
+                    });
+                  }}
+                  className={`flex justify-between items-center p-5 rounded-[2rem] border-2 transition-all cursor-pointer 
+                    ${editingCardId === c.id 
+                      ? 'bg-rose-50 border-rose-500 shadow-md' 
+                      : 'bg-white border-slate-100 shadow-sm'}`}
+                >
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-black text-slate-800 text-sm leading-tight flex items-center gap-1.5">
+                      {c.name}
+                      <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-full ${c.card_type === 'loan' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>
+                        {c.card_type}
+                      </span>
+                    </span>
+                    <span className="font-mono font-black text-rose-600 text-xs">
+                      ${c.current_balance.toLocaleString()} of ${c.total_limit.toLocaleString()}
+                    </span>
+                  </div>
+                  <button 
+                    onClick={(e) => { e.stopPropagation(); removeCard(c.id); }} 
+                    className="p-3 bg-rose-50 text-rose-500 rounded-2xl active:scale-90 transition-all"
+                  >
+                      <Trash2 size={16}/>
+                  </button>
+                </div>
+              ))}
+
+              <div className={`mt-4 p-6 rounded-[2.5rem] border-2 border-dashed transition-all 
+                ${editingCardId ? 'bg-white border-rose-500 border-solid shadow-xl' : 'bg-slate-100 border-slate-300'}`}>
+                
+                <div className="space-y-4 text-left">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Type</label>
+                    <div className="flex bg-white p-1 rounded-2xl border border-slate-200">
+                      <button 
+                        type="button"
+                        onClick={() => setNewCard({...newCard, type: 'card'})} 
+                        className={`flex-1 py-2.5 rounded-xl font-black text-[9px] uppercase tracking-wider transition-all ${newCard.type === 'card' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-400'}`}
+                      >
+                        Credit Card
+                      </button>
+                      <button 
+                        type="button"
+                        onClick={() => setNewCard({...newCard, type: 'loan'})} 
+                        className={`flex-1 py-2.5 rounded-xl font-black text-[9px] uppercase tracking-wider transition-all ${newCard.type === 'loan' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-400'}`}
+                      >
+                        Loan / Debt
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Name</label>
+                    <input 
+                      placeholder="e.g. Scotia Gold, Student Loan" 
+                      className="w-full bg-white p-4 rounded-2xl outline-none font-bold text-sm border-2 border-slate-50 focus:border-rose-500 shadow-sm text-slate-900" 
+                      value={newCard.name} 
+                      onChange={e => setNewCard({...newCard, name: e.target.value})}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Balance ($)</label>
+                      <input 
+                        placeholder="0.00" 
+                        type="number"
+                        className="w-full bg-white p-4 rounded-2xl outline-none font-bold text-sm border-2 border-slate-50 focus:border-rose-500 shadow-sm text-slate-900" 
+                        value={newCard.balance} 
+                        onChange={e => setNewCard({...newCard, balance: e.target.value})}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Limit / Total ($)</label>
+                      <input 
+                        placeholder="0.00" 
+                        type="number"
+                        className="w-full bg-white p-4 rounded-2xl outline-none font-bold text-sm border-2 border-slate-50 focus:border-rose-500 shadow-sm text-slate-900" 
+                        value={newCard.limit} 
+                        onChange={e => setNewCard({...newCard, limit: e.target.value})}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2 pt-2">
+                    <button 
+                      type="button"
+                      onClick={saveCard} 
+                      className="flex-1 bg-slate-900 text-white py-5 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all"
+                    >
+                      {editingCardId ? <><CheckCircle2 size={18}/> Update Account</> : <><Plus size={18}/> Add Account</>}
+                    </button>
+                    {editingCardId && (
+                      <button 
+                        type="button"
+                        onClick={() => { setEditingCardId(null); setNewCard({ name: '', balance: '', limit: '', type: 'card' }); }} 
+                        className="bg-white text-slate-400 px-5 rounded-2xl border-2 border-slate-100 active:scale-95"
+                      >
+                        <X size={20}/>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -151,7 +295,7 @@ export default function OnboardingPage() {
               <div className="inline-block p-4 bg-amber-100 text-amber-700 rounded-3xl mb-2">
                 <Receipt size={32}/>
               </div>
-              <h2 className="text-2xl font-black text-slate-900">Monthly Bills</h2>
+              <h2 className="text-2xl font-black text-slate-900">Monthly Budgets & Bills</h2>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mt-1">
                 Total: ${totalBills.toLocaleString()}
               </p>
@@ -190,9 +334,9 @@ export default function OnboardingPage() {
                 
                 <div className="space-y-4">
                   <div className="space-y-1">
-                    <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Expense Name</label>
+                    <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Budget Category / Bill</label>
                     <input 
-                      placeholder="e.g. Rent, Electricity" 
+                      placeholder="e.g. Rent, Groceries, Dining Out" 
                       className="w-full bg-white p-4 rounded-2xl outline-none font-bold text-sm border-2 border-slate-50 focus:border-indigo-500 shadow-sm text-slate-900" 
                       value={newBill.name} 
                       onChange={e => setNewBill({...newBill, name: e.target.value})}
@@ -218,7 +362,7 @@ export default function OnboardingPage() {
                       onClick={saveBill} 
                       className="flex-1 bg-slate-900 text-white py-5 rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 active:scale-95 transition-all"
                     >
-                      {editingId ? <><CheckCircle2 size={18}/> Update Entry</> : <><Plus size={18}/> Add Expense</>}
+                      {editingId ? <><CheckCircle2 size={18}/> Update Entry</> : <><Plus size={18}/> Add Budget / Bill</>}
                     </button>
                     {editingId && (
                       <button 

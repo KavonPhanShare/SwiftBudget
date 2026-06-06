@@ -13,7 +13,7 @@ SECRET_KEY = "4xDFC040@blc"
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 480 # Extended to 8 hours for better dev UX
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/token")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/token", auto_error=False)
 
 # --- PASSWORD SECURITY ---
 
@@ -66,31 +66,40 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
 # --- THE GATEKEEPER ---
 
 async def get_current_user(
-    token: str = Depends(oauth2_scheme), 
+    token: str | None = Depends(oauth2_scheme), 
     db: Session = Depends(get_db)
 ):
     """
     Decodes the token and identifies the user.
-    Used as a dependency in all secure routes.
+    Falls back to a default user to bypass login for dev/general-purpose mode.
     """
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    
-    try:
-        # Decode the JWT
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
-    except JWTError:
-        raise credentials_exception
+    # Attempt to decode if token is provided, otherwise fetch first user or create default
+    if token:
+        try:
+            payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+            username = payload.get("sub")
+            if username:
+                user = db.query(models.User).filter(models.User.username == username).first()
+                if user:
+                    return user
+        except JWTError:
+            pass
+
+    # Fallback to default user
+    user = db.query(models.User).filter(models.User.username == "default_user").first()
+    if not user:
+        user = db.query(models.User).first()
         
-    # Find user in DB
-    user = db.query(models.User).filter(models.User.username == username).first()
-    if user is None:
-        raise credentials_exception
+    if not user:
+        user = models.User(
+            username="default_user",
+            email="default@example.com",
+            hashed_password=get_password_hash("default_password"),
+            is_approved=True,
+            role="admin"
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
         
     return user
